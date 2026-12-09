@@ -11,6 +11,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
@@ -19,7 +20,11 @@ import net.minecraft.world.phys.Vec3;
 
 public class NaroClient implements ClientModInitializer {
     public static final String MOD_ID = "naroclient";
-    private static final double REACH = 3.0;
+
+    /** Reichweite, in der die (vergroesserte) Hitbox getroffen werden kann. */
+    static final double REACH = 3.0;
+    /** Der Server lehnt Treffer ab, wenn die ECHTE Hitbox weiter als ~4 Bloecke weg ist. */
+    static final double SERVER_LIMIT = 3.9;
 
     private static KeyMapping openKey;
     private static boolean attackWasDown = false;
@@ -35,7 +40,10 @@ public class NaroClient implements ClientModInitializer {
                 InputConstants.KEY_RSHIFT,
                 category));
 
-        // Vor dem normalen Tick: Klick mit großer Hitbox selbst ausführen
+        // Sichtbare Hitbox (Overlay)
+        HitboxOverlay.register();
+
+        // Vor dem normalen Tick: Klick mit grosser Hitbox selbst ausfuehren
         ClientTickEvents.START_CLIENT_TICK.register(mc -> {
             boolean down = mc.options.keyAttack.isDown();
             if (down && !attackWasDown) {
@@ -45,6 +53,7 @@ public class NaroClient implements ClientModInitializer {
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            HitboxOverlay.tick(mc);
             while (openKey.consumeClick()) {
                 if (mc.screen == null) {
                     mc.setScreen(new NaroScreen());
@@ -56,8 +65,35 @@ public class NaroClient implements ClientModInitializer {
         });
     }
 
-    /** Eigene Zielsuche: Strahl gegen Entity-Boxen, die um "extra" Blöcke vergrößert sind. */
-    private static Entity findTarget(Minecraft mc, double extra) {
+    /** Aktuelle Zusatzgroesse der Hitbox (0, wenn die grosse Hitbox aus ist). */
+    static double currentExtra() {
+        return NaroState.bigHitbox ? NaroState.hitboxExtra() : 0.0;
+    }
+
+    /** Abstand von einem Punkt zur naechsten Stelle einer Box (0 = Punkt ist in der Box). */
+    static double distanceToBox(Vec3 p, AABB b) {
+        double dx = Math.max(Math.max(b.minX - p.x, 0.0), p.x - b.maxX);
+        double dy = Math.max(Math.max(b.minY - p.y, 0.0), p.y - b.maxY);
+        double dz = Math.max(Math.max(b.minZ - p.z, 0.0), p.z - b.maxZ);
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /**
+     * Genau DIE Regel, nach der die Box gruen wird UND Auto-Hit zuschlaegt:
+     * Die sichtbare (vergroesserte) Box ist in Reichweite, und der Server nimmt den Treffer noch an.
+     */
+    static boolean canHit(Vec3 eye, Entity e, double extra) {
+        AABB real = e.getBoundingBox();
+        if (distanceToBox(eye, real.inflate(extra)) > REACH) return false;
+        return distanceToBox(eye, real) <= SERVER_LIMIT;
+    }
+
+    static boolean isValidTarget(Entity e) {
+        return e instanceof LivingEntity le && le.isAlive() && !e.isSpectator() && e.isAttackable();
+    }
+
+    /** Klick-Zielsuche: Blickstrahl gegen die vergroesserten Boxen (so wie man sie sieht). */
+    private static Entity findTargetByRay(Minecraft mc, double extra) {
         LocalPlayer p = mc.player;
         if (p == null || mc.level == null) return null;
 
@@ -74,7 +110,8 @@ public class NaroClient implements ClientModInitializer {
         Entity best = null;
         double bestDist = limit;
 
-        for (Entity e : mc.level.getEntities(p, search, ent -> !ent.isSpectator() && ent.isPickable())) {
+        for (Entity e : mc.level.getEntities(p, search, ent -> isValidTarget(ent))) {
+            if (!canHit(eye, e, extra)) continue;
             AABB box = e.getBoundingBox().inflate(extra);
             Vec3 hit;
             if (box.contains(eye)) {
@@ -93,15 +130,43 @@ public class NaroClient implements ClientModInitializer {
         return best;
     }
 
-    /** Linksklick mit großer Hitbox: trifft auch, wenn das Fadenkreuz knapp danebenliegt. */
+    /** Auto-Hit-Zielsuche: alles, was in der sichtbaren Box-Reichweite ist. Fadenkreuz-Ziel hat Vorrang. */
+    private static Entity findTargetInBox(Minecraft mc, double extra) {
+        LocalPlayer p = mc.player;
+        if (p == null || mc.level == null) return null;
+
+        Vec3 eye = p.getEyePosition();
+
+        // 1) Gegner direkt im Fadenkreuz
+        if (mc.hitResult instanceof EntityHitResult hit) {
+            Entity e = hit.getEntity();
+            if (isValidTarget(e) && canHit(eye, e, extra)) return e;
+        }
+
+        // 2) sonst der naechste Gegner, dessen sichtbare Box in Reichweite ist
+        AABB search = p.getBoundingBox().inflate(REACH + extra + 1.0);
+        Entity best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (Entity e : mc.level.getEntities(p, search, ent -> isValidTarget(ent))) {
+            if (!canHit(eye, e, extra)) continue;
+            double d = distanceToBox(eye, e.getBoundingBox().inflate(extra));
+            if (d < bestDist) {
+                best = e;
+                bestDist = d;
+            }
+        }
+        return best;
+    }
+
+    /** Linksklick mit grosser Hitbox: trifft auch, wenn das Fadenkreuz knapp danebenliegt. */
     private static void bigHitboxClick(Minecraft mc) {
         if (!NaroState.bigHitbox) return;
         LocalPlayer p = mc.player;
         if (p == null || mc.gameMode == null || mc.screen != null) return;
         if (mc.hitResult instanceof EntityHitResult) return; // normaler Treffer klappt schon
 
-        Entity target = findTarget(mc, NaroState.hitboxExtra());
-        if (target == null || !target.isAttackable()) return;
+        Entity target = findTargetByRay(mc, NaroState.hitboxExtra());
+        if (target == null) return;
 
         mc.gameMode.attack(p, target);
         p.swing(InteractionHand.MAIN_HAND);
@@ -113,16 +178,10 @@ public class NaroClient implements ClientModInitializer {
         if (player == null || mc.gameMode == null || mc.screen != null) return;
         if (player.onGround()) return;
         if (!player.getMainHandItem().is(Items.MACE)) return;
-
-        Entity target = null;
-        if (mc.hitResult instanceof EntityHitResult hit) {
-            target = hit.getEntity();
-        }
-        if (target == null) {
-            target = findTarget(mc, NaroState.bigHitbox ? NaroState.hitboxExtra() : 0.0);
-        }
-        if (target == null || !target.isAttackable()) return;
         if (player.getAttackStrengthScale(0.0f) < 0.9f) return;
+
+        Entity target = findTargetInBox(mc, currentExtra());
+        if (target == null) return;
 
         mc.gameMode.attack(player, target);
         player.swing(InteractionHand.MAIN_HAND);
