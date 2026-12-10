@@ -5,11 +5,12 @@ public final class NaroState {
     public static boolean autoHit = false;
     public static boolean bigHitbox = false;
 
-    /** Wählbare Hitbox-Vergrößerung (in Blöcken pro Seite). */
-    public static final float[] HITBOX_STEPS = {0.25f, 0.5f, 1.0f, 1.5f};
+    /** Halbe Kantenlänge des starren Hitbox-Würfels in Blöcken (Würfel = 2x so breit, hoch, tief). */
+    public static final float[] HITBOX_STEPS = {0.75f, 1.0f, 1.5f, 2.0f};
     public static int hitboxStep = 1;
 
-    public static float hitboxExtra() {
+    /** Halbe Würfelkante. */
+    public static float hitboxHalf() {
         return HITBOX_STEPS[hitboxStep];
     }
 
