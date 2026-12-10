@@ -106,6 +106,26 @@ public class NaroClient implements ClientModInitializer {
         return best;
     }
 
+    // --- Hilfsmethoden, die HitboxOverlay.java verwendet ---
+
+    /** Aktuelle halbe Würfelkante (für die Anzeige). */
+    public static double currentExtra() {
+        return NaroState.hitboxHalf();
+    }
+
+    public static boolean isValidTarget(Entity e) {
+        return e != null && !e.isSpectator() && e.isPickable();
+    }
+
+    /** Trifft die Blicklinie (Reichweite 3) den Würfel dieses Gegners? */
+    public static boolean canHit(Vec3 eye, Entity e, double extra) {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null || e == null) return false;
+        Vec3 end = eye.add(p.getViewVector(1.0f).scale(REACH));
+        AABB box = hitCube(e, extra);
+        return box.contains(eye) || box.clip(eye, end).isPresent();
+    }
+
     /** Linksklick mit Würfel-Hitbox: trifft auch, wenn das Fadenkreuz knapp danebenliegt. */
     private static void bigHitboxClick(Minecraft mc) {
         if (!NaroState.bigHitbox) return;
