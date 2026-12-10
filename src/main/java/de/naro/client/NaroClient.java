@@ -178,7 +178,7 @@ public class NaroClient implements ClientModInitializer {
         if (player == null || mc.gameMode == null || mc.screen != null) return;
         if (player.onGround()) return;
         if (!player.getMainHandItem().is(Items.MACE)) return;
-        if (player.getAttackStrengthScale(0.0f) < 0.9f) return;
+        if (player.getAttackStrengthScale(0.0f) < 0.85f) return;
 
         Entity target = findTargetInBox(mc, currentExtra());
         if (target == null) return;
