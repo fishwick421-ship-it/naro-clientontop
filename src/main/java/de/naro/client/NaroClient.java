@@ -1,7 +1,6 @@
 package de.naro.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import java.util.Optional;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -15,7 +14,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 public class NaroClient implements ClientModInitializer {
@@ -92,37 +90,26 @@ public class NaroClient implements ClientModInitializer {
         return e instanceof LivingEntity le && le.isAlive() && !e.isSpectator() && e.isAttackable();
     }
 
-    /** Klick-Zielsuche: Blickstrahl gegen die vergroesserten Boxen (so wie man sie sieht). */
-    private static Entity findTargetByRay(Minecraft mc, double extra) {
+    /** Klick-Zielsuche: Fadenkreuz liegt im sichtbaren Rechteck eines Gegners, der in Reichweite ist. */
+    private static Entity findTargetByRect(Minecraft mc, double extra) {
         LocalPlayer p = mc.player;
         if (p == null || mc.level == null) return null;
+        if (!mc.options.getCameraType().isFirstPerson()) return null;
 
+        double cx = mc.getWindow().getGuiScaledWidth() / 2.0;
+        double cy = mc.getWindow().getGuiScaledHeight() / 2.0;
         Vec3 eye = p.getEyePosition();
-        Vec3 look = p.getViewVector(1.0f);
-        Vec3 end = eye.add(look.scale(REACH));
 
-        double limit = REACH * REACH;
-        if (mc.hitResult != null && mc.hitResult.getType() == HitResult.Type.BLOCK) {
-            limit = Math.min(limit, eye.distanceToSqr(mc.hitResult.getLocation()));
-        }
-
-        AABB search = p.getBoundingBox().expandTowards(look.scale(REACH)).inflate(1.0 + extra);
+        AABB search = p.getBoundingBox().inflate(REACH + extra + 2.0);
         Entity best = null;
-        double bestDist = limit;
-
+        double bestDist = Double.MAX_VALUE;
         for (Entity e : mc.level.getEntities(p, search, ent -> isValidTarget(ent))) {
             if (!canHit(eye, e, extra)) continue;
-            AABB box = e.getBoundingBox().inflate(extra);
-            Vec3 hit;
-            if (box.contains(eye)) {
-                hit = eye;
-            } else {
-                Optional<Vec3> clip = box.clip(eye, end);
-                if (clip.isEmpty()) continue;
-                hit = clip.get();
-            }
-            double d = eye.distanceToSqr(hit);
-            if (d <= bestDist) {
+            double[] r = HitboxOverlay.screenRect(mc, p, e, 1.0f, extra);
+            if (r == null) continue;
+            if (cx < r[0] || cx > r[2] || cy < r[1] || cy > r[3]) continue;
+            double d = distanceToBox(eye, e.getBoundingBox().inflate(extra));
+            if (d < bestDist) {
                 best = e;
                 bestDist = d;
             }
@@ -165,7 +152,7 @@ public class NaroClient implements ClientModInitializer {
         if (p == null || mc.gameMode == null || mc.screen != null) return;
         if (mc.hitResult instanceof EntityHitResult) return; // normaler Treffer klappt schon
 
-        Entity target = findTargetByRay(mc, NaroState.hitboxExtra());
+        Entity target = findTargetByRect(mc, NaroState.hitboxExtra());
         if (target == null) return;
 
         mc.gameMode.attack(p, target);
