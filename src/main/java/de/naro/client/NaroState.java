@@ -14,6 +14,11 @@ public final class NaroState {
         return HITBOX_STEPS[hitboxStep];
     }
 
+    /** Alter Name, damit ältere Dateien weiter kompilieren. */
+    public static float hitboxExtra() {
+        return hitboxHalf();
+    }
+
     public static void cycleHitboxStep() {
         hitboxStep = (hitboxStep + 1) % HITBOX_STEPS.length;
     }
