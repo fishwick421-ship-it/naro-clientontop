@@ -1,0 +1,165 @@
+package de.naro.client;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import java.util.Optional;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+public class NaroClient implements ClientModInitializer {
+    public static final String MOD_ID = "naroclient";
+    private static final double REACH = 3.0;
+
+    private static KeyMapping openKey;
+    private static boolean attackWasDown = false;
+
+    @Override
+    public void onInitializeClient() {
+        KeyMapping.Category category = KeyMapping.Category.register(
+                Identifier.fromNamespaceAndPath(MOD_ID, "main"));
+
+        openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.naroclient.open",
+                InputConstants.Type.KEYSYM,
+                InputConstants.KEY_RSHIFT,
+                category));
+
+        // Vor dem normalen Tick: Klick mit Würfel-Hitbox selbst ausführen
+        ClientTickEvents.START_CLIENT_TICK.register(mc -> {
+            boolean down = mc.options.keyAttack.isDown();
+            if (down && !attackWasDown) {
+                bigHitboxClick(mc);
+            }
+            attackWasDown = down;
+        });
+
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            while (openKey.consumeClick()) {
+                if (mc.screen == null) {
+                    mc.setScreen(new NaroScreen());
+                }
+            }
+            if (NaroState.autoHit) {
+                autoHit(mc);
+            }
+        });
+    }
+
+    /**
+     * Starrer Würfel um den Gegner: Mittelpunkt = Mitte des Gegners, Kantenlänge = 2 * half,
+     * in alle Richtungen gleich und ohne Drehung (achsenparallel). Nie kleiner als die echte Box.
+     * half <= 0 ergibt die normale Box.
+     */
+    private static AABB hitCube(Entity e, double half) {
+        AABB base = e.getBoundingBox();
+        if (half <= 0) return base;
+        Vec3 c = base.getCenter();
+        AABB cube = new AABB(c.x - half, c.y - half, c.z - half, c.x + half, c.y + half, c.z + half);
+        return base.minmax(cube);
+    }
+
+    /** Eigene Zielsuche: Strahl vom Auge entlang der Blickrichtung gegen die Würfel-Boxen. */
+    private static Entity findTarget(Minecraft mc, double half) {
+        LocalPlayer p = mc.player;
+        if (p == null || mc.level == null) return null;
+
+        Vec3 eye = p.getEyePosition();
+        Vec3 look = p.getViewVector(1.0f);
+        Vec3 end = eye.add(look.scale(REACH));
+
+        double limit = REACH * REACH;
+        if (mc.hitResult != null && mc.hitResult.getType() == HitResult.Type.BLOCK) {
+            limit = Math.min(limit, eye.distanceToSqr(mc.hitResult.getLocation()));
+        }
+
+        AABB search = p.getBoundingBox().expandTowards(look.scale(REACH)).inflate(2.0 + half);
+        Entity best = null;
+        double bestDist = limit;
+
+        for (Entity e : mc.level.getEntities(p, search, ent -> !ent.isSpectator() && ent.isPickable())) {
+            AABB box = hitCube(e, half);
+            Vec3 hit;
+            if (box.contains(eye)) {
+                hit = eye;
+            } else {
+                Optional<Vec3> clip = box.clip(eye, end);
+                if (clip.isEmpty()) continue;
+                hit = clip.get();
+            }
+            double d = eye.distanceToSqr(hit);
+            if (d <= bestDist) {
+                best = e;
+                bestDist = d;
+            }
+        }
+        return best;
+    }
+
+    // --- Hilfsmethoden, die HitboxOverlay.java verwendet ---
+
+    /** Aktuelle halbe Würfelkante (für die Anzeige). */
+    public static double currentExtra() {
+        return NaroState.hitboxHalf();
+    }
+
+    public static boolean isValidTarget(Entity e) {
+        return e != null && !e.isSpectator() && e.isPickable();
+    }
+
+    /** Trifft die Blicklinie (Reichweite 3) den Würfel dieses Gegners? */
+    public static boolean canHit(Vec3 eye, Entity e, double extra) {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null || e == null) return false;
+        Vec3 end = eye.add(p.getViewVector(1.0f).scale(REACH));
+        AABB box = hitCube(e, extra);
+        return box.contains(eye) || box.clip(eye, end).isPresent();
+    }
+
+    /** Linksklick mit Würfel-Hitbox: trifft auch, wenn das Fadenkreuz knapp danebenliegt. */
+    private static void bigHitboxClick(Minecraft mc) {
+        if (!NaroState.bigHitbox) return;
+        LocalPlayer p = mc.player;
+        if (p == null || mc.gameMode == null || mc.screen != null) return;
+        if (mc.hitResult instanceof EntityHitResult) return; // normaler Treffer klappt schon
+
+        Entity target = findTarget(mc, NaroState.hitboxHalf());
+        if (target == null || !target.isAttackable()) return;
+
+        mc.gameMode.attack(p, target);
+        p.swing(InteractionHand.MAIN_HAND);
+    }
+
+    /**
+     * Auto-Hit: Streitkolben in der Hand + in der Luft + Gegner berührt (auch nur knapp) den
+     * Hitbox-Würfel auf der Blicklinie -> sofort zuschlagen, jeden Tick (Spam).
+     */
+    private static void autoHit(Minecraft mc) {
+        LocalPlayer player = mc.player;
+        if (player == null || mc.gameMode == null || mc.screen != null) return;
+        if (player.onGround()) return;
+        if (!player.getMainHandItem().is(Items.MACE)) return;
+
+        Entity target = null;
+        if (mc.hitResult instanceof EntityHitResult hit) {
+            target = hit.getEntity();
+        }
+        if (target == null) {
+            target = findTarget(mc, NaroState.hitboxHalf());
+        }
+        if (target == null || !target.isAttackable()) return;
+
+        mc.gameMode.attack(player, target);
+        player.swing(InteractionHand.MAIN_HAND);
+    }
+}
