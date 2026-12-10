@@ -13,7 +13,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Zeichnet die (vergroesserte) Hitbox als Rahmen ueber das Bild.
+ * Zeichnet die (vergroesserte) Hitbox als Rechteck um jeden Gegner (folgt ihm immer).
  * Gruen = in Reichweite (Auto-Hit / Klick trifft), lila = noch zu weit weg.
  * Die Box ist exakt die, die NaroClient auch fuer Treffer benutzt.
  */
@@ -21,7 +21,7 @@ public final class HitboxOverlay {
     private static final int COLOR_NEAR = 0xFF4DFF88;
     private static final int COLOR_FAR = 0xFFB36BFF;
     private static final double NEAR_PLANE = 0.05;
-    private static final double DRAW_RANGE = 12.0;
+    private static final double DRAW_RANGE = 24.0;
 
     // Nachbildung des Sprint-/Speed-FOV von Minecraft, damit die Box auch beim Sprinten passt
     private static float fovMod = 1.0f;
@@ -107,32 +107,53 @@ public final class HitboxOverlay {
                     }
                 }
             }
-            // Ecken-Index = xi*4 + yi*2 + zi ; Kanten verbinden Ecken, die sich in genau 1 Bit unterscheiden
+            // Rechteck um die ganze Box: kleinste/groesste Bildschirmkoordinate aller Kanten
+            double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE;
+            double maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
+            boolean any = false;
             for (int a = 0; a < 8; a++) {
                 for (int bit = 1; bit <= 4; bit <<= 1) {
                     int b = a ^ bit;
-                    if (b > a) edge(g, c[a], c[b], tanHalf, aspect, w, h, color);
+                    if (b < a) continue;
+                    double[] pa = c[a];
+                    double[] pb = c[b];
+                    if (pa[2] < NEAR_PLANE && pb[2] < NEAR_PLANE) continue;
+                    if (pa[2] < NEAR_PLANE) pa = clip(pa, pb);
+                    else if (pb[2] < NEAR_PLANE) pb = clip(pb, pa);
+                    for (double[] q : new double[][] {pa, pb}) {
+                        double sx = (q[0] / q[2] / (tanHalf * aspect) * 0.5 + 0.5) * w;
+                        double sy = (0.5 - q[1] / q[2] / tanHalf * 0.5) * h;
+                        minX = Math.min(minX, sx);
+                        maxX = Math.max(maxX, sx);
+                        minY = Math.min(minY, sy);
+                        maxY = Math.max(maxY, sy);
+                        any = true;
+                    }
                 }
             }
+            // Steht man IN der Box, fuellt sie den ganzen Bildschirm: Rahmen am Bildrand
+            if (NaroClient.distanceToBox(eye, box) <= 0.0) {
+                minX = 0; minY = 0; maxX = w; maxY = h;
+            } else if (!any) {
+                continue; // Box liegt komplett hinter dir
+            }
+            rect(g, minX, minY, maxX, maxY, w, h, color);
         }
     }
 
-    private static void edge(GuiGraphicsExtractor g, double[] p0, double[] p1,
-                             double tanHalf, double aspect, int w, int h, int color) {
-        double[] a = p0;
-        double[] b = p1;
-        // Gegen die Near-Plane abschneiden, damit nichts hinter der Kamera gezeichnet wird
-        if (a[2] < NEAR_PLANE && b[2] < NEAR_PLANE) return;
-        if (a[2] < NEAR_PLANE) {
-            a = clip(a, b);
-        } else if (b[2] < NEAR_PLANE) {
-            b = clip(b, a);
-        }
-        double x0 = (a[0] / a[2] / (tanHalf * aspect) * 0.5 + 0.5) * w;
-        double y0 = (0.5 - a[1] / a[2] / tanHalf * 0.5) * h;
-        double x1 = (b[0] / b[2] / (tanHalf * aspect) * 0.5 + 0.5) * w;
-        double y1 = (0.5 - b[1] / b[2] / tanHalf * 0.5) * h;
-        line(g, x0, y0, x1, y1, w, h, color);
+    /** Rechteck-Rahmen (2 Pixel dick), am Bildrand abgeschnitten. */
+    private static void rect(GuiGraphicsExtractor g, double fx0, double fy0, double fx1, double fy1,
+                             int w, int h, int color) {
+        int x0 = (int) Math.max(Math.round(fx0), 0);
+        int y0 = (int) Math.max(Math.round(fy0), 0);
+        int x1 = (int) Math.min(Math.round(fx1), w);
+        int y1 = (int) Math.min(Math.round(fy1), h);
+        if (x1 - x0 < 4 || y1 - y0 < 4) return;
+        int t = 2;
+        g.fill(x0, y0, x1, y0 + t, color);          // oben
+        g.fill(x0, y1 - t, x1, y1, color);          // unten
+        g.fill(x0, y0 + t, x0 + t, y1 - t, color);  // links
+        g.fill(x1 - t, y0 + t, x1, y1 - t, color);  // rechts
     }
 
     /** Liefert den Punkt auf der Strecke "behind" -> "front", der genau auf der Near-Plane liegt. */
@@ -142,55 +163,5 @@ public final class HitboxOverlay {
                 behind[0] + (front[0] - behind[0]) * t,
                 behind[1] + (front[1] - behind[1]) * t,
                 NEAR_PLANE};
-    }
-
-    /** Einfache Linie aus kleinen Rechtecken (zusammenhaengende Stuecke werden zu einem Rechteck). */
-    private static void line(GuiGraphicsExtractor g, double x0, double y0, double x1, double y1,
-                             int w, int h, int color) {
-        double dx = x1 - x0;
-        double dy = y1 - y0;
-        if (Math.abs(dx) < 1.0e-9 && Math.abs(dy) < 1.0e-9) return;
-
-        if (Math.abs(dx) >= Math.abs(dy)) {
-            if (x0 > x1) { double t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
-            double slope = (y1 - y0) / (x1 - x0);
-            int xs = (int) Math.max(Math.floor(x0), -1);
-            int xe = (int) Math.min(Math.ceil(x1), w);
-            int runStart = xs;
-            int runY = Integer.MIN_VALUE;
-            for (int x = xs; x <= xe; x++) {
-                int y = (int) Math.round(y0 + (x - x0) * slope);
-                if (y != runY) {
-                    if (runY != Integer.MIN_VALUE && runY >= -1 && runY <= h) {
-                        g.fill(runStart, runY, x, runY + 1, color);
-                    }
-                    runStart = x;
-                    runY = y;
-                }
-            }
-            if (runY != Integer.MIN_VALUE && runY >= -1 && runY <= h) {
-                g.fill(runStart, runY, xe + 1, runY + 1, color);
-            }
-        } else {
-            if (y0 > y1) { double t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
-            double slope = (x1 - x0) / (y1 - y0);
-            int ys = (int) Math.max(Math.floor(y0), -1);
-            int ye = (int) Math.min(Math.ceil(y1), h);
-            int runStart = ys;
-            int runX = Integer.MIN_VALUE;
-            for (int y = ys; y <= ye; y++) {
-                int x = (int) Math.round(x0 + (y - y0) * slope);
-                if (x != runX) {
-                    if (runX != Integer.MIN_VALUE && runX >= -1 && runX <= w) {
-                        g.fill(runX, runStart, runX + 1, y, color);
-                    }
-                    runStart = y;
-                    runX = x;
-                }
-            }
-            if (runX != Integer.MIN_VALUE && runX >= -1 && runX <= w) {
-                g.fill(runX, runStart, runX + 1, ye + 1, color);
-            }
-        }
     }
 }
