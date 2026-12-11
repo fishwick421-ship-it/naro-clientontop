@@ -44,7 +44,7 @@ public final class NaroGizmos {
         for (Entity e : mc.level.getEntities(p, around, ent -> NaroClient.isValidTarget(ent))) {
             Vec3 ip = e.getPosition(pt);
             AABB real = e.getBoundingBox().move(ip.x - e.getX(), ip.y - e.getY(), ip.z - e.getZ());
-            AABB big = real.inflate(extra);
+            AABB big = NaroClient.lockedBox(e, extra, ip.x, ip.y, ip.z);
 
             boolean near = NaroClient.distanceToBox(eye, big) <= NaroClient.REACH
                     && NaroClient.distanceToBox(eye, real) <= NaroClient.SERVER_LIMIT;
