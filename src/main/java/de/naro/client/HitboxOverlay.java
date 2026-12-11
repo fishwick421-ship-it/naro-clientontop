@@ -73,7 +73,7 @@ public final class HitboxOverlay {
         double aspect = (double) w / (double) h;
 
         Vec3 ip = e.getPosition(pt);
-        AABB box = e.getBoundingBox().move(ip.x - e.getX(), ip.y - e.getY(), ip.z - e.getZ()).inflate(extra);
+        AABB box = NaroClient.lockedBox(e, extra, ip.x, ip.y, ip.z);
 
         // Mittelpunkt der Box im Kamera-Raum
         double x = (box.minX + box.maxX) / 2.0 - eye.x;
