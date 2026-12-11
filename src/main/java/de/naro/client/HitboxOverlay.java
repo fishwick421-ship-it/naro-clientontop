@@ -99,6 +99,7 @@ public final class HitboxOverlay {
 
     private static void extract(GuiGraphicsExtractor g, DeltaTracker delta) {
         if (!NaroState.bigHitbox) return;
+        if (NaroGizmos.active()) return; // 3D-Wuerfel ist da, Rechteck nicht noetig
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
         if (p == null || mc.level == null || mc.screen != null) return;
