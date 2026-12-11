@@ -28,6 +28,7 @@ public class NaroClient implements ClientModInitializer {
 
     private static KeyMapping openKey;
     private static boolean attackWasDown = false;
+    private static int autoHitCooldown = 0;
 
     @Override
     public void onInitializeClient() {
@@ -196,9 +197,17 @@ public class NaroClient implements ClientModInitializer {
         if (player.onGround()) return;
         if (!player.getMainHandItem().is(Items.MACE)) return;
 
+        // Aufladung egal: er schlaegt auch ungeladen zu. Kleine Pause zwischen den Schlaegen,
+        // damit nicht jeden Tick Pakete gesendet werden (das hat vorher geruckelt).
+        if (autoHitCooldown > 0) {
+            autoHitCooldown--;
+            return;
+        }
+
         Entity target = findTargetInBox(mc, currentExtra());
         if (target == null) return;
 
+        autoHitCooldown = 3;
         mc.gameMode.attack(player, target);
         player.swing(InteractionHand.MAIN_HAND);
     }
