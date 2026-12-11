@@ -20,7 +20,11 @@ import net.minecraft.world.phys.Vec3;
 
 public class NaroClient implements ClientModInitializer {
     public static final String MOD_ID = "naroclient";
-    private static final double REACH = 3.0;
+
+    /** Reichweite, in der die (vergroesserte) Hitbox getroffen werden kann. */
+    static final double REACH = 3.0;
+    /** Der Server lehnt Treffer ab, wenn die ECHTE Hitbox weiter als ~4 Bloecke weg ist. */
+    static final double SERVER_LIMIT = 3.9;
 
     private static KeyMapping openKey;
     private static boolean attackWasDown = false;
@@ -36,7 +40,13 @@ public class NaroClient implements ClientModInitializer {
                 InputConstants.KEY_RSHIFT,
                 category));
 
-        // Vor dem normalen Tick: Klick mit Würfel-Hitbox selbst ausführen
+        // Standard: die groesste Hitbox
+        NaroState.hitboxStep = NaroState.HITBOX_STEPS.length - 1;
+
+        // Sichtbare Hitbox (Overlay)
+        HitboxOverlay.register();
+
+        // Vor dem normalen Tick: Klick mit grosser Hitbox selbst ausfuehren
         ClientTickEvents.START_CLIENT_TICK.register(mc -> {
             boolean down = mc.options.keyAttack.isDown();
             if (down && !attackWasDown) {
@@ -46,6 +56,7 @@ public class NaroClient implements ClientModInitializer {
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            HitboxOverlay.tick(mc);
             while (openKey.consumeClick()) {
                 if (mc.screen == null) {
                     mc.setScreen(new NaroScreen());
@@ -57,47 +68,35 @@ public class NaroClient implements ClientModInitializer {
         });
     }
 
+    /** Aktuelle Zusatzgroesse der Hitbox (0, wenn die grosse Hitbox aus ist). */
+    static double currentExtra() {
+        return NaroState.bigHitbox ? NaroState.hitboxExtra() : 0.0;
+    }
+
+    /** Abstand von einem Punkt zur naechsten Stelle einer Box (0 = Punkt ist in der Box). */
+    static double distanceToBox(Vec3 p, AABB b) {
+        double dx = Math.max(Math.max(b.minX - p.x, 0.0), p.x - b.maxX);
+        double dy = Math.max(Math.max(b.minY - p.y, 0.0), p.y - b.maxY);
+        double dz = Math.max(Math.max(b.minZ - p.z, 0.0), p.z - b.maxZ);
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
     /**
-     * Starrer Würfel um den Gegner: Mittelpunkt = Mitte des Gegners, Kantenlänge = 2 * half,
-     * in alle Richtungen gleich und ohne Drehung (achsenparallel) - unabhängig von jeder Blickrichtung.
-     * Nie kleiner als die echte Box. half <= 0 ergibt die normale Box.
+     * Genau DIE Regel, nach der die Box gruen wird UND Auto-Hit zuschlaegt:
+     * Die sichtbare (vergroesserte) Box ist in Reichweite, und der Server nimmt den Treffer noch an.
      */
-    public static AABB hitCube(Entity e, double half) {
-        AABB base = e.getBoundingBox();
-        if (half <= 0) return base;
-        Vec3 c = base.getCenter();
-        AABB cube = new AABB(c.x - half, c.y - half, c.z - half, c.x + half, c.y + half, c.z + half);
-        return base.minmax(cube);
+    static boolean canHit(Vec3 eye, Entity e, double extra) {
+        AABB real = e.getBoundingBox();
+        if (distanceToBox(eye, real.inflate(extra)) > REACH) return false;
+        return distanceToBox(eye, real) <= SERVER_LIMIT;
     }
 
-    // --- Hilfsmethoden, die HitboxOverlay.java verwendet ---
-
-    /** Aktuelle halbe Würfelkante (für die Anzeige). */
-    public static double currentExtra() {
-        return NaroState.hitboxHalf();
+    static boolean isValidTarget(Entity e) {
+        return e instanceof LivingEntity le && le.isAlive() && !e.isSpectator() && e.isAttackable();
     }
 
-    /** Gegner, den ich sehen kann (Sichtlinie frei, nicht durch Wände). */
-    public static boolean isVisibleTarget(Entity e) {
-        LocalPlayer p = Minecraft.getInstance().player;
-        if (e == null || e == p || e.isSpectator() || !e.isPickable()) return false;
-        return p == null || p.hasLineOfSight(e);
-    }
-
-    /** Ziel für Würfel-Hitbox und Anzeige: nur wenn die Hitbox im Panel AN ist und ich den Gegner sehe. */
-    public static boolean isValidTarget(Entity e) {
-        return NaroState.bigHitbox && isVisibleTarget(e);
-    }
-
-    /** Berührt der Würfel dieses Gegners meine eigene Box? (Blickrichtung egal) */
-    public static boolean canHit(Vec3 eye, Entity e, double extra) {
-        LocalPlayer p = Minecraft.getInstance().player;
-        if (p == null || e == null) return false;
-        return hitCube(e, extra).intersects(p.getBoundingBox());
-    }
-
-    /** Eigene Zielsuche für Klicks: Strahl entlang der Blickrichtung gegen die Würfel-Boxen. */
-    private static Entity findTarget(Minecraft mc, double half) {
+    /** Klick-Zielsuche: Blickstrahl gegen den sichtbaren 3D-Wuerfel (vergroesserte Box). */
+    private static Entity findTargetByRay(Minecraft mc, double extra) {
         LocalPlayer p = mc.player;
         if (p == null || mc.level == null) return null;
 
@@ -110,12 +109,13 @@ public class NaroClient implements ClientModInitializer {
             limit = Math.min(limit, eye.distanceToSqr(mc.hitResult.getLocation()));
         }
 
-        AABB search = p.getBoundingBox().expandTowards(look.scale(REACH)).inflate(2.0 + half);
+        AABB search = p.getBoundingBox().expandTowards(look.scale(REACH)).inflate(1.0 + extra);
         Entity best = null;
         double bestDist = limit;
 
-        for (Entity e : mc.level.getEntities(p, search, NaroClient::isValidTarget)) {
-            AABB box = hitCube(e, half);
+        for (Entity e : mc.level.getEntities(p, search, ent -> isValidTarget(ent))) {
+            if (!canHit(eye, e, extra)) continue;
+            AABB box = e.getBoundingBox().inflate(extra);
             Vec3 hit;
             if (box.contains(eye)) {
                 hit = eye;
@@ -133,49 +133,60 @@ public class NaroClient implements ClientModInitializer {
         return best;
     }
 
-    /** Linksklick mit Würfel-Hitbox: trifft auch, wenn das Fadenkreuz knapp danebenliegt. */
+    /** Auto-Hit-Zielsuche: alles, was in der sichtbaren Box-Reichweite ist. Fadenkreuz-Ziel hat Vorrang. */
+    private static Entity findTargetInBox(Minecraft mc, double extra) {
+        LocalPlayer p = mc.player;
+        if (p == null || mc.level == null) return null;
+
+        Vec3 eye = p.getEyePosition();
+
+        // 1) Gegner direkt im Fadenkreuz
+        if (mc.hitResult instanceof EntityHitResult hit) {
+            Entity e = hit.getEntity();
+            if (isValidTarget(e) && canHit(eye, e, extra)) return e;
+        }
+
+        // 2) sonst der naechste Gegner, dessen sichtbare Box in Reichweite ist
+        AABB search = p.getBoundingBox().inflate(REACH + extra + 1.0);
+        Entity best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (Entity e : mc.level.getEntities(p, search, ent -> isValidTarget(ent))) {
+            if (!canHit(eye, e, extra)) continue;
+            double d = distanceToBox(eye, e.getBoundingBox().inflate(extra));
+            if (d < bestDist) {
+                best = e;
+                bestDist = d;
+            }
+        }
+        return best;
+    }
+
+    /** Linksklick mit grosser Hitbox: trifft auch, wenn das Fadenkreuz knapp danebenliegt. */
     private static void bigHitboxClick(Minecraft mc) {
         if (!NaroState.bigHitbox) return;
         LocalPlayer p = mc.player;
         if (p == null || mc.gameMode == null || mc.screen != null) return;
         if (mc.hitResult instanceof EntityHitResult) return; // normaler Treffer klappt schon
 
-        Entity target = findTarget(mc, NaroState.hitboxHalf());
-        if (target == null || !target.isAttackable()) return;
+        Entity target = findTargetByRay(mc, NaroState.hitboxExtra());
+        if (target == null) return;
 
         mc.gameMode.attack(p, target);
         p.swing(InteractionHand.MAIN_HAND);
     }
 
-    /**
-     * Auto-Hit: Streitkolben in der Hand + in der Luft + ein Gegner-Würfel berührt meine Box
-     * -> sofort zuschlagen, jeden Tick (Spam). Die Blickrichtung spielt keine Rolle.
-     */
+    /** Spammt Angriffe: nur mit Streitkolben in der Hand und nur in der Luft. */
     private static void autoHit(Minecraft mc) {
-        LocalPlayer p = mc.player;
-        if (p == null || mc.gameMode == null || mc.level == null || mc.screen != null) return;
-        if (p.onGround()) return;
-        if (!p.getMainHandItem().is(Items.MACE)) return;
+        LocalPlayer player = mc.player;
+        if (player == null || mc.gameMode == null || mc.screen != null) return;
+        if (player.onGround()) return;
+        if (!player.getMainHandItem().is(Items.MACE)) return;
+        if (player.getAttackStrengthScale(0.0f) < 0.85f) return;
 
-        // Hitbox AN = Würfel, Hitbox AUS = normale Box des Gegners
-        double half = NaroState.bigHitbox ? NaroState.hitboxHalf() : 0.0;
-        AABB mine = p.getBoundingBox();
-        AABB search = mine.inflate(half + 3.0);
+        Entity target = findTargetInBox(mc, currentExtra());
+        if (target == null) return;
 
-        Entity best = null;
-        double bestDist = Double.MAX_VALUE;
-        for (Entity e : mc.level.getEntities(p, search, NaroClient::isVisibleTarget)) {
-            if (!(e instanceof LivingEntity) || !e.isAttackable()) continue;
-            if (!hitCube(e, half).intersects(mine)) continue;
-            double d = p.distanceToSqr(e);
-            if (d < bestDist) {
-                best = e;
-                bestDist = d;
-            }
-        }
-        if (best == null) return;
-
-        mc.gameMode.attack(p, best);
-        p.swing(InteractionHand.MAIN_HAND);
+        mc.gameMode.attack(player, target);
+        player.swing(InteractionHand.MAIN_HAND);
     }
 }
