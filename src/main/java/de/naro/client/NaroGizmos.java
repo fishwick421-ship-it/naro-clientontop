@@ -2,9 +2,8 @@ package de.naro.client;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.gizmos.CuboidGizmo;
-import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
+import net.minecraft.gizmos.LineGizmo;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -12,12 +11,11 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Zeichnet die vergroesserte Hitbox als echten 3D-Wuerfel fest in der Welt um jeden Gegner.
  * Der Wuerfel haengt nur am Gegner, nicht an deinem Bildschirm.
- * Gruen = in Reichweite (Auto-Hit / Klick trifft), lila = zu weit weg, grau = echte Hitbox.
+ * Alle 12 Kanten als rote Linien. Hellrot = in Reichweite (Auto-Hit / Klick trifft), dunkelrot = zu weit weg.
  */
 public final class NaroGizmos {
-    private static final int COLOR_NEAR = 0xFF4DFF88;
-    private static final int COLOR_FAR = 0xFFB36BFF;
-    private static final int COLOR_REAL = 0xFFB0B0B0;
+    private static final int COLOR_NEAR = 0xFFFF2A2A; // hellrot: in Reichweite
+    private static final int COLOR_FAR = 0xFFB3141E;  // dunkelrot: zu weit weg
     private static final double RANGE = 32.0;
 
     private static long lastDrawNanos = 0L;
@@ -49,10 +47,12 @@ public final class NaroGizmos {
             boolean near = NaroClient.distanceToBox(eye, big) <= NaroClient.REACH
                     && NaroClient.distanceToBox(eye, real) <= NaroClient.SERVER_LIMIT;
 
-            Gizmos.addGizmo(new CuboidGizmo(real, GizmoStyle.stroke(COLOR_REAL, 1.5f), false));
-            Gizmos.addGizmo(new CuboidGizmo(big, GizmoStyle.stroke(near ? COLOR_NEAR : COLOR_FAR, 3.0f), false));
+            drawBox(big, near ? COLOR_NEAR : COLOR_FAR);
         }
         lastDrawNanos = System.nanoTime();
         return true;
     }
-}
+
+    /** Zeichnet alle 12 Kanten des Wuerfels einzeln als Linien. */
+    private static void drawBox(AABB b, int color) {
+        Vec3[] c = new Vec3[8];
