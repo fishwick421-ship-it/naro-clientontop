@@ -73,6 +73,20 @@ public class NaroClient implements ClientModInitializer {
         return NaroState.bigHitbox ? NaroState.hitboxExtra() : 0.0;
     }
 
+    /**
+     * Feste Hitbox-Form: immer gleich gross (Breite/Hoehe des Entity-Typs im Stehen + extra auf allen Seiten),
+     * egal ob der Gegner sich duckt, schwimmt oder rotiert. Sie haengt nur an der Position des Gegners.
+     */
+    static AABB lockedBox(Entity e, double extra, double x, double y, double z) {
+        double half = e.getType().getWidth() / 2.0 + extra;
+        double height = e.getType().getHeight();
+        return new AABB(x - half, y - extra, z - half, x + half, y + height + extra, z + half);
+    }
+
+    static AABB lockedBox(Entity e, double extra) {
+        return lockedBox(e, extra, e.getX(), e.getY(), e.getZ());
+    }
+
     /** Abstand von einem Punkt zur naechsten Stelle einer Box (0 = Punkt ist in der Box). */
     static double distanceToBox(Vec3 p, AABB b) {
         double dx = Math.max(Math.max(b.minX - p.x, 0.0), p.x - b.maxX);
@@ -87,7 +101,7 @@ public class NaroClient implements ClientModInitializer {
      */
     static boolean canHit(Vec3 eye, Entity e, double extra) {
         AABB real = e.getBoundingBox();
-        if (distanceToBox(eye, real.inflate(extra)) > REACH) return false;
+        if (distanceToBox(eye, lockedBox(e, extra)) > REACH) return false;
         return distanceToBox(eye, real) <= SERVER_LIMIT;
     }
 
@@ -115,7 +129,7 @@ public class NaroClient implements ClientModInitializer {
 
         for (Entity e : mc.level.getEntities(p, search, ent -> isValidTarget(ent))) {
             if (!canHit(eye, e, extra)) continue;
-            AABB box = e.getBoundingBox().inflate(extra);
+            AABB box = lockedBox(e, extra);
             Vec3 hit;
             if (box.contains(eye)) {
                 hit = eye;
@@ -152,7 +166,7 @@ public class NaroClient implements ClientModInitializer {
         double bestDist = Double.MAX_VALUE;
         for (Entity e : mc.level.getEntities(p, search, ent -> isValidTarget(ent))) {
             if (!canHit(eye, e, extra)) continue;
-            double d = distanceToBox(eye, e.getBoundingBox().inflate(extra));
+            double d = distanceToBox(eye, lockedBox(e, extra));
             if (d < bestDist) {
                 best = e;
                 bestDist = d;
@@ -181,7 +195,6 @@ public class NaroClient implements ClientModInitializer {
         if (player == null || mc.gameMode == null || mc.screen != null) return;
         if (player.onGround()) return;
         if (!player.getMainHandItem().is(Items.MACE)) return;
-        if (player.getAttackStrengthScale(0.0f) < 0.85f) return;
 
         Entity target = findTargetInBox(mc, currentExtra());
         if (target == null) return;
