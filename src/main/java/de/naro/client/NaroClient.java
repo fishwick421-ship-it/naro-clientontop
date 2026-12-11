@@ -27,7 +27,6 @@ public class NaroClient implements ClientModInitializer {
     static final double SERVER_LIMIT = 3.9;
 
     private static KeyMapping openKey;
-    private static boolean attackWasDown = false;
     private static int autoHitCooldown = 0;
 
     @Override
@@ -47,14 +46,8 @@ public class NaroClient implements ClientModInitializer {
         // Sichtbare Hitbox (Overlay)
         HitboxOverlay.register();
 
-        // Vor dem normalen Tick: Klick mit grosser Hitbox selbst ausfuehren
-        ClientTickEvents.START_CLIENT_TICK.register(mc -> {
-            boolean down = mc.options.keyAttack.isDown();
-            if (down && !attackWasDown) {
-                bigHitboxClick(mc);
-            }
-            attackWasDown = down;
-        });
+        // Vor dem normalen Tick: Klick auf die grosse Hitbox trifft den Spieler sofort
+        ClientTickEvents.START_CLIENT_TICK.register(mc -> bigHitboxClick(mc));
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             HitboxOverlay.tick(mc);
@@ -176,7 +169,10 @@ public class NaroClient implements ClientModInitializer {
         return best;
     }
 
-    /** Linksklick mit grosser Hitbox: trifft auch, wenn das Fadenkreuz knapp danebenliegt. */
+    /**
+     * Linksklick mit grosser Hitbox: Liegt das Fadenkreuz im roten Quader, wird der Spieler sofort
+     * getroffen - auch bei einem ganz kurzen Klick und ohne dass man ihn vorher treffen muss.
+     */
     private static void bigHitboxClick(Minecraft mc) {
         if (!NaroState.bigHitbox) return;
         LocalPlayer p = mc.player;
@@ -185,6 +181,9 @@ public class NaroClient implements ClientModInitializer {
 
         Entity target = findTargetByRay(mc, NaroState.hitboxExtra());
         if (target == null) return;
+
+        // Klick nur verbrauchen, wenn wir wirklich ein Ziel haben (Bloecke abbauen bleibt normal)
+        if (!mc.options.keyAttack.consumeClick()) return;
 
         mc.gameMode.attack(p, target);
         p.swing(InteractionHand.MAIN_HAND);
