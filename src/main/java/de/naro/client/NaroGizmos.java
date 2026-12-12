@@ -48,9 +48,27 @@ public final class NaroGizmos {
             boolean near = NaroClient.distanceToBox(eye, big) <= NaroClient.REACH
                     && NaroClient.distanceToBox(eye, real) <= NaroClient.SERVER_LIMIT;
 
-            Gizmos.addGizmo(new CuboidGizmo(big, GizmoStyle.stroke(near ? COLOR_NEAR : COLOR_FAR, 3.0f), false));
+            int color = near ? COLOR_NEAR : COLOR_FAR;
+            GizmoStyle style = GizmoStyle.stroke(color, 3.0f);
+            Gizmos.addGizmo(new CuboidGizmo(big, style, false));
+            drawEdges(big, style);
         }
         lastDrawNanos = System.nanoTime();
         return true;
+    }
+
+    /** Zusaetzlich jede der 12 Kanten einzeln (als flache "Boxen" ohne Dicke), damit wirklich alle Linien da sind. */
+    private static void drawEdges(AABB b, GizmoStyle style) {
+        double[] xs = {b.minX, b.maxX};
+        double[] ys = {b.minY, b.maxY};
+        double[] zs = {b.minZ, b.maxZ};
+        for (int a = 0; a < 2; a++) {
+            for (int c = 0; c < 2; c++) {
+                // Kanten entlang X, Y und Z
+                Gizmos.addGizmo(new CuboidGizmo(new AABB(new Vec3(b.minX, ys[a], zs[c]), new Vec3(b.maxX, ys[a], zs[c])), style, false));
+                Gizmos.addGizmo(new CuboidGizmo(new AABB(new Vec3(xs[a], b.minY, zs[c]), new Vec3(xs[a], b.maxY, zs[c])), style, false));
+                Gizmos.addGizmo(new CuboidGizmo(new AABB(new Vec3(xs[a], ys[c], b.minZ), new Vec3(xs[a], ys[c], b.maxZ)), style, false));
+            }
+        }
     }
 }
