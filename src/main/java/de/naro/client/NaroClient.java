@@ -47,7 +47,13 @@ public class NaroClient implements ClientModInitializer {
         HitboxOverlay.register();
 
         // Vor dem normalen Tick: Klick auf die grosse Hitbox trifft den Spieler sofort
-        ClientTickEvents.START_CLIENT_TICK.register(mc -> bigHitboxClick(mc));
+        ClientTickEvents.START_CLIENT_TICK.register(mc -> {
+            // Kamera-Wackeln (Laufen) aus, damit der Quader fest am Gegner steht
+            if (NaroState.bigHitbox && mc.options.bobView().get()) {
+                mc.options.bobView().set(false);
+            }
+            bigHitboxClick(mc);
+        });
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             HitboxOverlay.tick(mc);
@@ -185,8 +191,24 @@ public class NaroClient implements ClientModInitializer {
         // Klick nur verbrauchen, wenn wir wirklich ein Ziel haben (Bloecke abbauen bleibt normal)
         if (!mc.options.keyAttack.consumeClick()) return;
 
+        // Bildschirm direkt auf den Spieler ziehen, dann treffen
+        aimAt(p, target);
         mc.gameMode.attack(p, target);
         p.swing(InteractionHand.MAIN_HAND);
+    }
+
+    /** Dreht die Blickrichtung auf die Mitte des Gegners. */
+    private static void aimAt(LocalPlayer p, Entity target) {
+        Vec3 eye = p.getEyePosition();
+        Vec3 c = target.getBoundingBox().getCenter();
+        double dx = c.x - eye.x;
+        double dy = c.y - eye.y;
+        double dz = c.z - eye.z;
+        double horiz = Math.sqrt(dx * dx + dz * dz);
+        float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float pitch = (float) -Math.toDegrees(Math.atan2(dy, horiz));
+        p.setYRot(yaw);
+        p.setXRot(pitch);
     }
 
     /** Spammt Angriffe: nur mit Streitkolben in der Hand und nur in der Luft. */
