@@ -40,6 +40,8 @@ public class NaroClient implements ClientModInitializer {
                 InputConstants.KEY_RSHIFT,
                 category));
 
+        TripleTap.register(category);
+
         // Standard: die groesste Hitbox
         NaroState.hitboxStep = NaroState.HITBOX_STEPS.length - 1;
 
@@ -57,6 +59,7 @@ public class NaroClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             HitboxOverlay.tick(mc);
+            TripleTap.tick(mc);
             while (openKey.consumeClick()) {
                 if (mc.screen == null) {
                     mc.setScreen(new NaroScreen());
