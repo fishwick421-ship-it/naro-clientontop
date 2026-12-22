@@ -20,7 +20,9 @@ import net.minecraft.world.phys.Vec3;
 
 public class NaroClient implements ClientModInitializer {
     public static final String MOD_ID = "naroclient";
-    private static final double REACH = 3.0;
+    public static final double REACH = 3.0;
+    /** Maximale Entfernung (zur echten Box), die der Server noch akzeptiert. */
+    public static final double SERVER_LIMIT = 6.0;
 
     private static KeyMapping openKey;
     private static KeyMapping trapKey;
@@ -144,6 +146,28 @@ public class NaroClient implements ClientModInitializer {
             }
         }
         return best;
+    }
+
+    /** Abstand eines Punktes zur Oberfläche/dem Inneren einer Box (0 = Punkt liegt in der Box). */
+    public static double distanceToBox(Vec3 p, AABB b) {
+        double dx = Math.max(Math.max(b.minX - p.x, 0.0), p.x - b.maxX);
+        double dy = Math.max(Math.max(b.minY - p.y, 0.0), p.y - b.maxY);
+        double dz = Math.max(Math.max(b.minZ - p.z, 0.0), p.z - b.maxZ);
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /**
+     * Fester Würfel um eine vorgegebene Fußposition (x, y, z) des Gegners, z.B. die
+     * weich interpolierte Position beim Zeichnen. Nie kleiner als die echte Box.
+     */
+    public static AABB lockedBox(Entity e, double extra, double x, double y, double z) {
+        double w = e.getBbWidth() / 2.0;
+        double h = e.getBbHeight();
+        AABB base = new AABB(x - w, y, z - w, x + w, y + h, z + w);
+        if (extra <= 0) return base;
+        double cy = y + h / 2.0;
+        AABB cube = new AABB(x - extra, cy - extra, z - extra, x + extra, cy + extra, z + extra);
+        return base.minmax(cube);
     }
 
     /** Linksklick mit Würfel-Hitbox: trifft auch, wenn das Fadenkreuz knapp danebenliegt. */
