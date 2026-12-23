@@ -27,6 +27,7 @@ public class NaroClient implements ClientModInitializer {
     private static KeyMapping openKey;
     private static KeyMapping trapKey;
     private static boolean attackWasDown = false;
+    private static boolean useWasDown = false;
 
     @Override
     public void onInitializeClient() {
@@ -45,13 +46,21 @@ public class NaroClient implements ClientModInitializer {
                 InputConstants.KEY_R,
                 category));
 
-        // Vor dem normalen Tick: Klick mit Würfel-Hitbox selbst ausführen
+        NaroRender.register();
+
+        // Vor dem normalen Tick: Klicks selbst auswerten
         ClientTickEvents.START_CLIENT_TICK.register(mc -> {
             boolean down = mc.options.keyAttack.isDown();
             if (down && !attackWasDown) {
                 bigHitboxClick(mc);
             }
             attackWasDown = down;
+
+            boolean useDown = mc.options.keyUse.isDown();
+            if (useDown && !useWasDown) {
+                rightClickTrap(mc);
+            }
+            useWasDown = useDown;
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
@@ -62,10 +71,10 @@ public class NaroClient implements ClientModInitializer {
             }
             while (trapKey.consumeClick()) {
                 if (mc.screen == null && NaroState.obiTrap) {
-                    NaroTrap.start(mc);
+                    NaroTrap.buildNow(mc);
                 }
             }
-            NaroTrap.tick(mc);
+            NaroTrap.refresh(mc);
             if (NaroState.autoHit) {
                 autoHit(mc);
             }
@@ -130,6 +139,7 @@ public class NaroClient implements ClientModInitializer {
         double bestDist = limit;
 
         for (Entity e : mc.level.getEntities(p, search, NaroClient::isValidTarget)) {
+            if (distanceToBox(eye, e.getBoundingBox()) > SERVER_LIMIT - 0.3) continue; // Server würde ablehnen
             AABB box = hitCube(e, half);
             Vec3 hit;
             if (box.contains(eye)) {
@@ -168,6 +178,21 @@ public class NaroClient implements ClientModInitializer {
         double cy = y + h / 2.0;
         AABB cube = new AABB(x - extra, cy - extra, z - extra, x + extra, cy + extra, z + extra);
         return base.minmax(cube);
+    }
+
+    /** Rechtsklick auf die Obi-Trap-Vorschau (Obsidian in der Hand): ganzer Käfig sofort. */
+    private static void rightClickTrap(Minecraft mc) {
+        LocalPlayer p = mc.player;
+        if (!NaroState.obiTrap || p == null || mc.screen != null) return;
+        if (!p.getMainHandItem().is(Items.OBSIDIAN)) return;
+
+        NaroTrap.refresh(mc);
+        if (!NaroTrap.hasPreview() || !NaroTrap.crosshairOnPreview(mc)) return;
+
+        NaroTrap.buildNow(mc);
+        while (mc.options.keyUse.consumeClick()) {
+            // Klick verbrauchen, damit Minecraft nicht zusätzlich einen Block setzt
+        }
     }
 
     /** Linksklick mit Würfel-Hitbox: trifft auch, wenn das Fadenkreuz knapp danebenliegt. */

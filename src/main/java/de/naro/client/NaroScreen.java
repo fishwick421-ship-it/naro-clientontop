@@ -183,7 +183,7 @@ public class NaroScreen extends Screen {
                 StunSlamBridge.isAvailable() ? "Axt + Streitkolben-Kombo  (Taste J)" : "StunSlam-JAR nicht gefunden");
         row(g, 1, "Auto-Hit", "Streitkolben + Luft: schlägt sofort zu");
         row(g, 2, "Hitbox-Würfel", "Würfel um Gegner (Größe rechts)");
-        row(g, 3, "Obi Trap", "Taste R: Obsidian-Käfig um Gegner");
+        row(g, 3, "Obi Trap", "Obsidian in Hand, Rechtsklick baut");
     }
 
     private void row(GuiGraphicsExtractor g, int i, String name, String desc) {

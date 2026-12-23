@@ -12,30 +12,32 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Obi Trap: baut einen Käfig aus Obsidian um den nächsten sichtbaren Gegner
- * (Spinnweben in seine Zelle, dann Ring unten, Ring oben, Dach).
- * Braucht Obsidian (und optional Spinnweben) in der Hotbar.
+ * Obi Trap: Käfig aus Obsidian (+ Spinnweben in der Zelle) um den nächsten sichtbaren Gegner.
+ * Vorschau wird gezeichnet, solange Obsidian in der Hand liegt. Rechtsklick auf die Vorschau
+ * (oder Taste R) baut ALLES auf einmal im selben Tick.
  */
 public final class NaroTrap {
-    private static final double SEARCH_RANGE = 6.0;
+    private static final double SEARCH_RANGE = 8.0;
     private static final double PLACE_REACH = 4.5;
-    private static final int MAX_TICKS = 120;
-    private static final int BLOCKS_PER_TICK = 2;
+    private static final double CLICK_RANGE = 6.0;
 
     private static final List<BlockPos> plan = new ArrayList<>();
     private static BlockPos webPos = null;
-    private static boolean active = false;
-    private static int ticks = 0;
-    private static int previousSlot = -1;
+    private static Entity target = null;
+    private static boolean preview = false;
 
-    /** Sucht den nächsten sichtbaren Gegner und plant den Käfig um seine aktuelle Position. */
-    public static void start(Minecraft mc) {
+    /** Plant den Käfig um den nächsten sichtbaren Gegner. */
+    private static boolean computePlan(Minecraft mc) {
+        plan.clear();
+        webPos = null;
+        target = null;
         LocalPlayer p = mc.player;
-        if (p == null || mc.level == null || mc.gameMode == null || active) return;
+        if (p == null || mc.level == null) return false;
 
         Entity best = null;
         double bestDist = SEARCH_RANGE * SEARCH_RANGE;
@@ -47,54 +49,94 @@ public final class NaroTrap {
                 bestDist = d;
             }
         }
-        if (best == null) return;
+        if (best == null) return false;
 
         BlockPos base = best.blockPosition();
-        plan.clear();
+        target = best;
         webPos = base;
-
         int[][] sides = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        for (int dy = 0; dy <= 1; dy++) {          // Ring unten + Ring oben
-            for (int[] s : sides) plan.add(base.offset(s[0], dy, s[1]));
+        for (int dy = 0; dy <= 1; dy++) {
+            for (int[] s : sides) plan.add(base.offset(s[0], dy, s[1]));      // Ring unten + oben
         }
-        for (int[] s : sides) plan.add(base.offset(s[0], 2, s[1])); // Dachring
-        plan.add(base.offset(0, 2, 0));                              // Dach in der Mitte
-
-        previousSlot = p.getInventory().getSelectedSlot();
-        ticks = 0;
-        active = true;
+        for (int[] s : sides) plan.add(base.offset(s[0], 2, s[1]));          // Dachring
+        plan.add(base.offset(0, 2, 0));                                       // Dach Mitte
+        return true;
     }
 
-    public static void tick(Minecraft mc) {
-        if (!active) return;
+    /** Jeden Tick: Vorschau aktualisieren (nur mit Obsidian in der Hand und Obi Trap AN). */
+    public static void refresh(Minecraft mc) {
+        preview = false;
         LocalPlayer p = mc.player;
-        if (p == null || mc.level == null || mc.gameMode == null || ++ticks > MAX_TICKS) {
-            finish(mc);
+        if (!NaroState.obiTrap || p == null || mc.level == null) {
+            plan.clear();
+            webPos = null;
+            target = null;
             return;
         }
-
-        int placed = 0;
-
-        BlockState webState = mc.level.getBlockState(webPos);
-        if (webState.canBeReplaced() && tryPlace(mc, webPos, Items.COBWEB)) placed++;
-
-        boolean allDone = true;
-        for (BlockPos pos : plan) {
-            if (!mc.level.getBlockState(pos).canBeReplaced()) continue; // schon gesetzt
-            allDone = false;
-            if (placed >= BLOCKS_PER_TICK) break;
-            if (tryPlace(mc, pos, Items.OBSIDIAN)) placed++;
+        if (!p.getMainHandItem().is(Items.OBSIDIAN)) {
+            plan.clear();
+            webPos = null;
+            target = null;
+            return;
         }
-
-        if (allDone) finish(mc);
+        preview = computePlan(mc);
     }
 
-    private static void finish(Minecraft mc) {
-        active = false;
-        LocalPlayer p = mc.player;
-        if (p != null && previousSlot >= 0) {
-            p.getInventory().setSelectedSlot(previousSlot);
+    public static boolean hasPreview() {
+        return preview;
+    }
+
+    /** Noch nicht gesetzte Obsidian-Positionen der Vorschau. */
+    public static List<BlockPos> pendingBlocks(Minecraft mc) {
+        List<BlockPos> out = new ArrayList<>();
+        if (!preview || mc.level == null) return out;
+        for (BlockPos pos : plan) {
+            if (mc.level.getBlockState(pos).canBeReplaced()) out.add(pos);
         }
+        return out;
+    }
+
+    public static BlockPos pendingWeb(Minecraft mc) {
+        if (!preview || webPos == null || mc.level == null) return null;
+        return mc.level.getBlockState(webPos).canBeReplaced() ? webPos : null;
+    }
+
+    /** Zeigt das Fadenkreuz auf einen Vorschau-Block oder auf den Gegner? */
+    public static boolean crosshairOnPreview(Minecraft mc) {
+        LocalPlayer p = mc.player;
+        if (p == null || !preview) return false;
+        Vec3 eye = p.getEyePosition();
+        Vec3 end = eye.add(p.getViewVector(1.0f).scale(CLICK_RANGE));
+
+        for (BlockPos pos : pendingBlocks(mc)) {
+            if (new AABB(pos).clip(eye, end).isPresent()) return true;
+        }
+        BlockPos w = pendingWeb(mc);
+        if (w != null && new AABB(w).clip(eye, end).isPresent()) return true;
+        return target != null && target.getBoundingBox().inflate(0.3).clip(eye, end).isPresent();
+    }
+
+    /** Baut den kompletten Käfig sofort (alles im selben Tick). */
+    public static void buildNow(Minecraft mc) {
+        LocalPlayer p = mc.player;
+        if (p == null || mc.level == null || mc.gameMode == null) return;
+        if (!computePlan(mc)) return;
+
+        int startSlot = p.getInventory().getSelectedSlot();
+        boolean progress = true;
+        int pass = 0;
+        while (progress && pass++ < 10) {
+            progress = false;
+            if (webPos != null && mc.level.getBlockState(webPos).canBeReplaced()
+                    && tryPlace(mc, webPos, Items.COBWEB)) {
+                progress = true;
+            }
+            for (BlockPos pos : plan) {
+                if (!mc.level.getBlockState(pos).canBeReplaced()) continue;
+                if (tryPlace(mc, pos, Items.OBSIDIAN)) progress = true;
+            }
+        }
+        p.getInventory().setSelectedSlot(startSlot);
     }
 
     private static int findSlot(LocalPlayer p, Item item) {
@@ -104,7 +146,7 @@ public final class NaroTrap {
         return -1;
     }
 
-    /** Setzt einen Block an pos, indem an einer festen Nachbarfläche geklickt wird. */
+    /** Setzt einen Block an pos durch Klick auf eine feste Nachbarfläche. */
     private static boolean tryPlace(Minecraft mc, BlockPos pos, Item item) {
         LocalPlayer p = mc.player;
         int slot = findSlot(p, item);
@@ -122,7 +164,7 @@ public final class NaroTrap {
             p.getInventory().setSelectedSlot(slot);
             mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(hit, face, n, false));
             p.swing(InteractionHand.MAIN_HAND);
-            return true;
+            if (!mc.level.getBlockState(pos).canBeReplaced()) return true; // Client hat den Block gesetzt
         }
         return false;
     }
